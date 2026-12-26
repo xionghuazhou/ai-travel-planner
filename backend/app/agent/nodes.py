@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from datetime import date as date_cls, timedelta
+from decimal import Decimal
 from typing import Any, Dict, List
 
 from app.agent.state import AgentState, IntentType, TravelStyle
@@ -693,6 +694,12 @@ async def optimize_route(state: AgentState) -> AgentState:
 
 
 # ---------- 节点 8: 生成最终回复 ----------
+def _amount(value: Any) -> Decimal:
+    """兼容模型返回的数字和数字字符串，忽略缺失或无效的金额。"""
+    text = str(value).strip()
+    return Decimal(text) if re.fullmatch(r"\d+(?:\.\d+)?", text) else Decimal(0)
+
+
 async def generate_response(state: AgentState) -> AgentState:
     """整理最终回复"""
     if state.get("error") and not state.get("response"):
@@ -738,6 +745,17 @@ async def generate_response(state: AgentState) -> AgentState:
         return state
 
     lines = [itinerary.get("content") or ""]
+    budget = _amount(state.get("budget"))
+    if budget:
+        total = sum(
+            _amount(spot.get("estimated_cost"))
+            for day in itinerary.get("days") or []
+            for spot in day.get("spots") or []
+        )
+        if total > budget:
+            lines.append(
+                f"\n> ⚠️ **预算提醒** 景点预计共花费 {total} 元，预算 {budget} 元，超出 {total - budget} 元。"
+            )
     if weather.get("tips"):
         lines.append(f"\n> 💡 **天气建议**：{weather['tips']}")
     if state.get("optimized_itinerary"):
